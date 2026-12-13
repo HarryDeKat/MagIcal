@@ -4,6 +4,7 @@ require('./scripts/magister.js')();
 const express = require('express');
 const path = require('path');
 const app = express();
+app.use(express.json());
 const port = process.env.PORT || 3005;
 
 // Helper to resolve authentication from API Key or legacy credentials
@@ -59,6 +60,23 @@ app.get('/eula', (req, res) => { res.sendFile(path.join(__dirname, 'web/eula.htm
 // Load public key for RSA encryption
 app.get('/publickey.js', (req, res) => { res.send(encrypt()); });
 
+// Inspect account type and linked children for generated URLs
+app.post('/account-info', async (req, res) => {
+  try {
+    const query = req.body?.url ? Object.fromEntries(new URL(req.body.url, 'http://localhost').searchParams) : req.query;
+    const { Bearer, tenant } = await resolveAuth({ query }).catch(() => ({}));
+    if (!Bearer) return res.status(401).json({ error: 'Inloggen mislukt. Controleer of je de juiste API key of inloggegevens hebt ingevuld.' });
+
+    const AccountRes = await GetUserDetails(Bearer, tenant, false);
+    const isParent = IsParentAccount(AccountRes.data);
+    const children = isParent ? await GetChildren(AccountRes.data, Bearer, tenant) : [];
+    res.json({ accountType: isParent ? 'parent' : 'student', children });
+  } catch (e) {
+    console.log(e);
+    if (!res.headersSent) res.status(500).json({ error: 'An error occurred' });
+  }
+});
+
 // Load favicon and static assets.
 app.use(express.static(path.join(__dirname, 'web/assets')));
 
@@ -80,7 +98,7 @@ app.get('/ical', async (req, res) => {
       return;
     }
 
-    const AccountRes = await GetUserDetails(Bearer, tenant);
+    const AccountRes = await GetUserDetails(Bearer, tenant, req.query.childId);
     const Afspraken = await GetAfspraken(AccountRes, Bearer, req.query, tenant);
     const waitformail = (auth && auth.getemail) ? CheckandSendMail(req.query.auth, auth.getemail).catch(() => {}) : Promise.resolve();
 
@@ -109,10 +127,10 @@ app.get('/Aanpassen', async (req, res) => {
 
     if (Bearer && !req.query.frontend && auth.ShowAanpassing == true) {
       if (req.query.date) {
-        const AccountRes = await GetUserDetails(Bearer, tenant);
+        const AccountRes = await GetUserDetails(Bearer, tenant, req.query.childId);
         res.send((await AanpassingGetToday(AccountRes, Bearer, tenant, req.query.date)).data);
       } else if (req.query.Aanpasing && req.query.evId) {
-        const AccountRes = await GetUserDetails(Bearer, tenant);
+        const AccountRes = await GetUserDetails(Bearer, tenant, req.query.childId);
         await Aanpassen(Bearer, AccountRes, req.query.evId, tenant, req.query).then(() => {
           res.sendFile(path.join(__dirname, 'web/confirmation.html'));
         });
@@ -135,7 +153,7 @@ app.get('/Afronden', async (req, res) => {
     });
 
     if (Bearer && !req.query.frontend && req.query.evId) {
-      const AccountRes = await GetUserDetails(Bearer, tenant);
+      const AccountRes = await GetUserDetails(Bearer, tenant, req.query.childId);
       await Afronden(Bearer, AccountRes, req.query.evId, tenant);
       res.sendFile(path.join(__dirname, 'web/confirmation.html'));
     } else if (req.query && req.query.evId) {

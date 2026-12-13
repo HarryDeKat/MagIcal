@@ -25,11 +25,19 @@ module.exports = async function () {
         var unfilteredcaldata = await this.FetchFromMagister('/api/personen/' + AccountRes.data.Persoon.Id + '/afspraken?tot=' + lastday + ShowUitval + '&van=' + firstday, tokenSet, tenant, null, null, 'get');
 
         if (querys.ShowOpdrachten == 'true') {
-            opdrachten = await this.FetchFromMagister('/api/personen/' + AccountRes.data.Persoon.Id + '/opdrachten?skip=0&top=250&einddatum=' + lastday + '&startdatum=' + firstday, tokenSet, tenant, null, null, 'get');
+            try {
+                opdrachten = await this.FetchFromMagister('/api/personen/' + AccountRes.data.Persoon.Id + '/opdrachten?skip=0&top=250&einddatum=' + lastday + '&startdatum=' + firstday, tokenSet, tenant, null, null, 'get');
+            } catch (e) {
+                opdrachten = '';
+            }
         }
 
         if (querys.ShowAbsenties == 'true') {
-            absenties = await this.FetchFromMagister('/api/personen/' + AccountRes.data.Persoon.Id + '/absenties?tot='+ lastday +'&van=' + firstday, tokenSet, tenant, null, null, 'get');
+            try {
+                absenties = await this.FetchFromMagister('/api/personen/' + AccountRes.data.Persoon.Id + '/absenties?tot='+ lastday +'&van=' + firstday, tokenSet, tenant, null, null, 'get');
+            } catch (e) {
+                absenties = '';
+            }
         }
 
         if (querys.SkipEmpty == 'true') {
@@ -86,10 +94,10 @@ module.exports = async function () {
         //Check if the user has the 'Toetsvooruitblik' option enabled.
         if (querys.Toetsvooruitblik == 'true') {
             var filtereddata = unfilteredcaldata.data.Items.filter(cal => cal.InfoType >= 2 && cal.InfoType <= 5 && new Date(cal.Start) > new Date(unmodlastday) || new Date(unmodlastday) > new Date(cal.Start));
-            return [{ Items: filtereddata, }, opdrachten.data, absenties.data]
+            return [{ Items: filtereddata, }, opdrachten?.data || '', absenties?.data || '']
         } else {
             var filtereddata = unfilteredcaldata.data.Items.filter(cal => new Date(unmodlastday) > new Date(cal.Start));
-            return [{ Items: filtereddata, }, opdrachten.data, absenties.data]
+            return [{ Items: filtereddata, }, opdrachten?.data || '', absenties?.data || '']
         }
     };
 
@@ -101,7 +109,7 @@ module.exports = async function () {
         builder.NEWLINE_CHAR = '\r\n'; //Newline char to use.
         builder.throwError = false; //If true throws errors, else returns error when you do .toString() to generate the file contents.
         builder.ignoreTZIDMismatch = true; //If TZID is invalid, ignore or not to ignore!
-        builder.calname = userinfo.Persoon.Roepnaam + '\'s School Rooster';
+        builder.calname = (userinfo.Persoon.Roepnaam || 'Harry') + '\'s School Rooster';
         builder.timezone = 'europe/amsterdam';
         builder.tzid = 'europe/amsterdam';
         builder.method = 'PUBLISH';
@@ -110,7 +118,7 @@ module.exports = async function () {
         //Add every event from Magister to an iCalendar file.
         caldata[0].Items.forEach(calevent => {
             //Used functions
-            function GetAb(id) {return caldata[2].Items.filter(function(data) {return data.AfspraakId == id})}
+            function GetAb(id) {return (caldata[2]?.Items || []).filter(function(data) {return data.AfspraakId == id})}
             function inRange(x, min, max) {return ((x-min)*(x-max) <= 0);}
 
             //Checking for querys
@@ -147,14 +155,15 @@ module.exports = async function () {
             }
 
             //Verious diffrent checks for title and description
-            if (querys.ShowAbsenties == 'true' && caldata[2] != '' && GetAb(calevent.Id).length > 0) {try{impinfo += GetAb(calevent.Id)[0].Code + ' - ' + GetAb(calevent.Id)[0].Omschrijving + '\n'}catch {}}
+            if (querys.ShowAbsenties == 'true' && caldata[2] && caldata[2].Items && GetAb(calevent.Id).length > 0) {try{impinfo += GetAb(calevent.Id)[0].Code + ' - ' + GetAb(calevent.Id)[0].Omschrijving + '\n'}catch {}}
             if (!querys.summaryname) { var titleorder = '${Vaknaam}' } else { var titleorder = atob(querys.summaryname) }
             if (querys.Herinneringen && typeof querys.Herinneringen === 'string') { try { const decoded = atob(querys.Herinneringen); if (decoded.split(',').length > 0 && !isNaN(decoded.split(',')[0])) { reminders = decoded.split(',').filter(x => x !== ''); } else { reminders = []; } } catch (e) { reminders = []; } }
             if (calevent.IsOnlineDeelname == true) { kortlocatie = 'Online'; locatie = 'op het internet.' } else if (calevent.Lokatie == "") { kortlocatie = '???'; var locatie = "in ???." } else if (calevent.Lokalen.length > 0) {locatie = "in " + calevent.Lokalen.map(u => u.Naam).join(', ').replace(/, ([^,]*)$/, ' en $1') + "."}
             if (calevent.Docenten.length == 0) { calevent.Docenten.push({ "Naam": '???', "Docentcode": '???' }) }
             if (calevent.Status == 4 || calevent.Status == 5) { if (querys.ShowUitvalMetcancelled == 'true') { Status = 'CANCELLED' } impinfo += 'Vervallen - '; }
-            if (AfrondenLink == true) { var link = 'https://'+mydomain+'/Afronden?auth=' + querys.auth + '&frontend=true&evId=' + calevent.Id } else { var link = '' }
-            if (querys.ShowPersonalChanges == 'true') {aanpassinglink = '<a href="https://'+mydomain+'/Aanpassen?datum='+ new Date(calevent.Start).toISOString().slice(0, 10) +'&auth='+ querys.auth + '&frontend=true&evId=' + calevent.Id + algemaakteaanpassing + '">Aanpassen</a>'}
+            const childParam = querys.childId ? '&childId=' + encodeURIComponent(querys.childId) : '';
+            if (AfrondenLink == true) { var link = 'https://'+mydomain+'/Afronden?auth=' + querys.auth + childParam + '&frontend=true&evId=' + calevent.Id } else { var link = '' }
+            if (querys.ShowPersonalChanges == 'true') {aanpassinglink = '<a href="https://'+mydomain+'/Aanpassen?datum='+ new Date(calevent.Start).toISOString().slice(0, 10) +'&auth='+ querys.auth + childParam + '&frontend=true&evId=' + calevent.Id + algemaakteaanpassing + '">Aanpassen</a>'}
             if (querys.ShowDiscipulusLink == 'true') {discipulusdeeplink = '<a href="discipulus://calendar?eventId=' + calevent.Id + '&profileId='+ userinfo.Persoon.Id + '">Discipulus</a>'}
             switch (calevent.InfoType) {
                 case 2: impinfo += 'Proefwerk - '; break;
@@ -169,7 +178,7 @@ module.exports = async function () {
                 .replaceAll('${Docent}', calevent.Docenten.map(u => u.Naam).join(', ').replace(/, ([^,]*)$/, ' and $1'))
                 .replaceAll('${DocentKort}', calevent.Docenten[0].Docentcode)
                 .replaceAll('${LesNummer}', calevent.LesuurVan)
-                .replaceAll('${RoepNaam}', userinfo.Persoon.Roepnaam)
+                .replaceAll('${RoepNaam}', userinfo.Persoon.Roepnaam || '')
                 .replaceAll('${Informatie}', impinfo.replace(/\n/g, " - ").replace(/ - ([^ - ]*)$/, '$1'))
                 .replaceAll('${KlasNaam}', calevent.Omschrijving.split(" - ")[calevent.Omschrijving.split(" - ").length -1])
                 .replaceAll('${isAfgerond}', calevent.Afgerond);
@@ -218,7 +227,7 @@ module.exports = async function () {
         });
 
         //Add Oprachten to iCalendar file.
-        if (querys.ShowOpdrachten == 'true' && caldata[1] != '') {
+        if (querys.ShowOpdrachten == 'true' && caldata[1] && caldata[1].Items) {
                 caldata[1].Items.forEach(opdracht => {
                     var extradesc = ''
                     //Check if extra information has been given for the assignment

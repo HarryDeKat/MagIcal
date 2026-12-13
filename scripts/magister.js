@@ -52,9 +52,44 @@ module.exports = async function () {
         return authcode;
     };
 
-    //Used to get information about the user
-    this.GetUserDetails = async function (tokenSet, tenant) {
-        return await this.FetchFromMagister('/api/account', tokenSet, tenant, null, null, 'get');
+    const formatName = (p, fallback) =>
+        (typeof p?.Roepnaam === 'string' && p.Roepnaam.trim()) ||
+        [p?.Voorletters, p?.Tussenvoegsel, p?.Achternaam]
+            .map(s => (typeof s === 'string' ? s.trim() : ''))
+            .filter(Boolean)
+            .join(' ') ||
+        fallback;
+
+    this.IsParentAccount = (account) =>
+        (account?.Groep || []).some(g =>
+            (g.Privileges || []).some(p => p?.Naam === 'Kinderen' && p.AccessType?.includes('Read'))
+        );
+
+    this.GetChildren = async function (account, tokenSet, tenant) {
+        if (!account?.Persoon?.Id) return [];
+        const res = await this.FetchFromMagister(`/api/personen/${account.Persoon.Id}/kinderen?openData=%27%27`, tokenSet, tenant, null, null, 'get');
+        return (res.data?.Items || [])
+            .filter(ch => ch.ZichtbaarVoorOuder !== false)
+            .map(ch => ({ id: ch.Id, name: formatName(ch, `Kind ${ch.Id}`) }));
+    };
+
+    //Used to get information about the user (or selected child for parent accounts)
+    this.GetUserDetails = async function (tokenSet, tenant, childId) {
+        const res = await this.FetchFromMagister('/api/account', tokenSet, tenant, null, null, 'get');
+        const persoon = res.data?.Persoon;
+        if (childId === false || !persoon) return res;
+
+        if (this.IsParentAccount(res.data)) {
+            const children = await this.GetChildren(res.data, tokenSet, tenant).catch(() => []);
+            const child = (childId != null && childId !== '' ? children.find(c => String(c.id) === String(childId)) : null) || children[0];
+            if (child) {
+                persoon.Id = child.id;
+                persoon.Roepnaam = child.name;
+                return res;
+            }
+        }
+        persoon.Roepnaam = formatName(persoon, 'Magister');
+        return res;
     };
 
     //Gets data from Magister API (Direct or via Gateway Proxy)

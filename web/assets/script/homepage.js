@@ -67,7 +67,7 @@ async function CreateLink() {
         authparam = "auth=" + await encrypt(JSON.stringify(authobj));
     }
 
-    var link = document.location.href + "ical?" + authparam +
+    var link = document.location.origin + "/ical?" + authparam +
         "&extrawekenvooruit=" + document.getElementById('awv').value +
         "&extrawekenterug=" + document.getElementById('awa').value +
         "&InHTMLFormaat=" + document.getElementById('InHTMLFormaat').checked +
@@ -87,12 +87,27 @@ async function CreateLink() {
         "&Herinneringen=" + btoa(reminders) +
         evtitel
     document.getElementById('link').value = link
+    const aanpassenBtn = document.getElementById('persoonlijkeaanpassingbutton');
     if (authobj.ShowAanpassing == true) {
-        document.getElementById('persoonlijkeaanpassingbutton').children[0].setAttribute('onClick', `window.open('${document.location.origin}/Aanpassen?auth=${await encrypt(JSON.stringify(authobj))}&frontend=true&date=${new Date().toISOString().slice(0, 10)}')`);
-        document.getElementById('persoonlijkeaanpassingbutton').style.display = 'flex';
+        const aanpassenUrl = `${document.location.origin}/Aanpassen?auth=${await encrypt(JSON.stringify(authobj))}&frontend=true&date=${new Date().toISOString().slice(0, 10)}`;
+        aanpassenBtn.onclick = () => window.open(setChildParam(aanpassenUrl, document.getElementById('childSelect').value));
+        aanpassenBtn.style.display = 'flex';
+    } else {
+        aanpassenBtn.style.display = 'none';
     }
-    CheckIfValid(link);
+    CheckIfValid(link, true);
     return link
+}
+function setChildParam(url, childId) {
+    const clean = url.replace(/([?&])childId=[^&]*(&|$)/, (_, sep, end) => end === '&' ? sep : '');
+    return childId ? clean + (clean.includes('?') ? '&' : '?') + 'childId=' + encodeURIComponent(childId) : clean;
+}
+function OnChildSelected() {
+    const linkInput = document.getElementById('link');
+    const childId = document.getElementById('childSelect').value;
+    if (!linkInput.value) return;
+    linkInput.value = setChildParam(linkInput.value, childId);
+    CheckIfValid(linkInput.value);
 }
 function Copy() {
     var copyText = document.getElementById("link");
@@ -106,13 +121,48 @@ $('#AddReminderTime').keypress(function (event) {
         AddToReminders();
     }
 });
-async function CheckIfValid(url) {
-    var element = document.getElementById('checkicon')
+async function CheckIfValid(url, checkAccount) {
+    var element = document.getElementById('checkicon');
     element.innerHTML = `<span style="border-width: 0.15rem;" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span><span class="visually-hidden">Loading...</span>`;
-    request = await fetch(url);
+
+    var request = null;
+    if (checkAccount) {
+        const childBox = document.getElementById('child-selector-box');
+        const childSelect = document.getElementById('childSelect');
+        try {
+            const prev = childSelect.value;
+            const infoRes = await fetch(document.location.origin + '/account-info', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url })
+            });
+            if (infoRes.status === 401) {
+                request = infoRes;
+                childBox.style.display = 'none';
+            } else if (infoRes.ok) {
+                const { accountType, children } = await infoRes.json();
+                if (accountType === 'parent' && children?.length) {
+                    childSelect.replaceChildren(...children.map(c => new Option(c.name, c.id)));
+                    childSelect.value = children.some(c => String(c.id) === prev) ? prev : String(children[0].id);
+                    childBox.style.display = 'flex';
+                    url = setChildParam(url, childSelect.value);
+                    document.getElementById('link').value = url;
+                } else {
+                    childSelect.innerHTML = '';
+                    childBox.style.display = 'none';
+                }
+            }
+        } catch (e) {
+            childBox.style.display = 'none';
+        }
+    }
+
+    if (!request) request = await fetch(url);
     switch (request.status) {
-        case 200 || 202: element.innerHTML = `done`; break; //All ok
-        case 408 || 504: element.innerHTML = `hourglass_bottom`; break; //Took too long
+        case 200:
+        case 202: element.innerHTML = `done`; break; //All ok
+        case 408:
+        case 504: element.innerHTML = `hourglass_bottom`; break; //Took too long
         case 401: document.getElementById('info').innerHTML = `<div class="alert alert-warning" role="alert">Inloggen mislukt. Controleer of je de juiste inloggegevens hebt ingevuld.</div>`; element.innerHTML = `error`; document.getElementById('persoonlijkeaanpassingbutton').style.display = 'none'; break; //Login details wrong
         default: document.getElementById('persoonlijkeaanpassingbutton').style.display = 'none'; element.innerHTML = `error`; break; //Other errors
     }
